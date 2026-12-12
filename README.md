@@ -46,35 +46,49 @@ When battery is connected, the 2.2K pull down is complete. The pin 3 and 4 will 
 
 When pin 3 and 4 are in serial port mode. the parameter is: 115200 8N1
 
-The data frame is variable length. All following information is from reverse engineering and may not be accurate. Below bytes index starts from 0.
+The frames are DJI's standard **DUML v1** frames, the same format DJI uses between
+drones, remotes, batteries and the PC (see
+[dji-firmware-tools](https://github.com/o-gs/dji-firmware-tools), `comm_dat2pcap.py`).
+`duml.py` in this repo encodes, decodes and validates them; run `python3 duml.py`
+for a self-test. Byte index starts from 0.
 
-Byte 0 is always 0x55 indicate the frame starts. 
+| Byte | Field | Notes |
+|---|---|---|
+| 0 | `0x55` | Start of frame |
+| 1-2 | Length + version | uint16 LE. Bits 0-9 are the whole frame length (start byte and CRC included), bits 10-15 the version, always 1. That is why byte 2 is `0x04` for every frame under 256 bytes. |
+| 3 | Header CRC8 | CRC8 over bytes 0-2 (poly 0x31 reflected, init 0x77). It depends only on the length. |
+| 4 | Sender | Bits 0-4 device type, bits 5-7 device index. `0xAB` = battery (type 11) index 5, the power unit. `0xEB` = battery index 7. |
+| 5 | Receiver | Same layout. `0x00` = any device, used before the peer's address is known. |
+| 6-7 | Sequence number | uint16 LE. A reply reuses the request's number. |
+| 8 | Command type | Bit 7 set = this frame is a reply. Bits 5-6 = acknowledgement wanted (0 none, 1 before execution, 2 after execution). So `0x40` is a request wanting a reply, `0x80` is a reply, `0x00` is a request that wants no reply. |
+| 9 | Command set | `0x00` = general (`0x00/0x01` is the standard version query). `0x5A` is used for the power/charger commands. |
+| 10 | Command id | Together with the command set, this is the real frame type. |
+| 11.. | Payload | Variable length. |
+| last 2 | CRC16 | uint16 LE over everything before it (poly 0x1021 reflected, init 0x3692). This is the same CRC as the "init 0x496C, RefIn/RefOut" settings in `host_mppt.py`: 0x496C bit-reversed is 0x3692. |
 
-Byte 1 is length, indicate how many bytes in this frame. (Including the start byte and length byte) 
+### Byte 3 and the frame names below
 
-Byte 2 seems always 0x04. I name it as Class_A. 
+The frame names used below (`0x38`, `0x9C`, ...) are byte 3, the header CRC8.
+Because it depends only on the frame length, each name really means "a frame
+of this length":
 
-Byte 3 is Class_B
+| Name (byte 3) | Frame length | Known command |
+|---|---|---|
+| `0x66` | 14 | `00/01` version query, `5A/01` handshake, `5A/02` MPPT status request |
+| `0x38` | 23 | `5A/03` set output voltage/current |
+| `0xFC` | 22 (or 271; no capture to confirm) | sent to the expansion battery |
+| `0x20` | 24 | MPPT reply to `0x38` |
+| `0x9C` | 42 | MPPT reply to the status request |
+| `0x2D` | 203 | expansion battery status |
 
-Byte 4 is Talker
+Two different commands with the same length get the same byte 3 (all three
+14-byte requests are `0x66`), so the command set and id in bytes 9-10 are the
+reliable way to tell frames apart. In the sections below the byte offsets
+count from the start of the frame; the payload starts at byte 11.
 
-Byte 5 is Listener
-
-Byte 6 7 is sequence number: This 16 bits little endian number seems only growing. It may skip a number but only increasing. start from 0x0001 on power unit power on. The Tx and Rx frame seems have the same sequence number to indicate this is the reply of which frame.
-
-Byte 8 is Direction: so far only 3 possible observed:
-
-    0x40 is a frame sent from power unit
-
-    0x80 is a frame sent to the power unit
-
-    0x00 only observed on few cases, seems to be a boardcast type of message
-
-Byte 9 is 0x00 on initial handshake and 0x5A there after. 
-
-Then the payload bytes here. variable length.
-
-The last two bytes are checksum. CRC16. 
+The handshake in `host_mppt.py` is: power unit sends the version query `00/01`
+to any device; the MPPT replies and its sender byte gives its address; the
+power unit then sends `5A/01` to that address, and polls with `5A/02` and `5A/03`.
 
 ## Some decoded frames
 
