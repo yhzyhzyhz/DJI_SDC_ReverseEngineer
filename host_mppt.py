@@ -4,6 +4,8 @@ import threading
 import time
 from datetime import datetime
 
+import duml
+
 # Initialize global target variables
 target_voltage = 52.20
 target_current = 7.65
@@ -224,20 +226,13 @@ def serial_worker():
                             log_file.flush()
                             
                             # Parse frames from received data
-                            if len(data) > 3:
-                                i = 0
-                                while i < len(data):
-                                    if data[i] == 0x55:
-                                        frame_length = data[i + 1]
-                                        if i + frame_length <= len(data):
-                                            frame = data[i : (i + frame_length)]
-                                            if len(frame) > 3 and frame[3] == 0x9C:
-                                                process_frame_9c(frame)
-                                            i += frame_length + 2
-                                        else:
-                                            i += 1
-                                    else:
-                                        i += 1
+                            # duml.frames() checks both CRCs and steps over each
+                            # frame exactly, so back-to-back frames are not lost.
+                            # Byte 3 == 0x9C means a 42-byte frame (it is the
+                            # header CRC8, which depends only on the length).
+                            for frame in duml.frames(data):
+                                if frame[3] == 0x9C:
+                                    process_frame_9c(frame)
 
                         frame_to_send = add_crc16_checksum(construct_frame_38())
                         serial_connection.write(frame_to_send)
